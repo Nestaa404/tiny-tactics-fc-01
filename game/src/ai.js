@@ -161,9 +161,15 @@ export function doTackle(tackler, world) {
 
 // ---- Choosing an action ---------------------------------------------------
 
+// The tactics a player's team plays under: RED uses the coach's sliders
+// as set, BLUE uses the same sliders bent by the chosen difficulty.
+function tacticsFor(p, world) {
+  return p.team === 'blue' ? world.oppTactics || world.tactics : world.tactics;
+}
+
 function keeperDecision(p, world) {
   const ball = world.ball;
-  const t = world.tactics;
+  const t = tacticsFor(p, world);
   const gx = ownGoalX(p.team);
   const dir = attackDir(p.team);
   if (ball.owner === p.id) {
@@ -187,7 +193,7 @@ function keeperDecision(p, world) {
 }
 
 function carrierDecision(p, world) {
-  const t = world.tactics;
+  const t = tacticsFor(p, world);
   const gx = attackGoalX(p.team);
   const dGoal = Math.hypot(gx - p.x, PITCH.cy - p.y);
   const near = nearestOpponent(p, world.players);
@@ -252,7 +258,7 @@ function supportDecision(p, world, rank) {
 
 function defendingDecision(p, world) {
   const ball = world.ball;
-  const t = world.tactics;
+  const t = tacticsFor(p, world);
   const carrier = playerById(world.players, ball.owner);
   if (!carrier) return looseBallDecision(p, world);
   const mates = world.players.filter((q) => q.team === p.team && !q.isKeeper);
@@ -296,7 +302,9 @@ export function chooseAction(p, world) {
 export function executeAction(p, decision, world) {
   p.action = decision.action;
   p.actionLabel = decision.action.toUpperCase();
-  p.labelTimer = decision.action === 'Idle' ? 0.4 : 0.62;
+  // Key actions stay on show longest; Move is background and fades fast.
+  const KEY_ACTIONS = ['Pass', 'Shoot', 'Sprint', 'Tackle', 'Clear'];
+  p.labelTimer = KEY_ACTIONS.includes(decision.action) ? 1.05 : decision.action === 'Idle' ? 0.35 : 0.5;
   if (decision.target) {
     p.target.x = Math.min(PITCH.right - 8, Math.max(PITCH.left + 8, decision.target.x));
     p.target.y = Math.min(PITCH.bottom - 8, Math.max(PITCH.top + 8, decision.target.y));

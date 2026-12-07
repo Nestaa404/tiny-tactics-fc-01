@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMatch, runToEnd, stepMatch, matchFingerprint } from './game/src/world.js';
-import { ACTIONS } from './game/src/config.js';
+import { ACTIONS, DIFFICULTIES, FORMATION_PRESETS, tacticsFromSliders } from './game/src/config.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const lines = [];
@@ -71,6 +71,44 @@ check(
   fpA === fpB && runA.score.red === runB.score.red && runA.score.blue === runB.score.blue,
   `score=${runA.score.red}-${runA.score.blue} fingerprint=${fpA}`,
 );
+
+// ---- difficulty + formation presets -----------------------------------------
+report('== difficulty and presets ==');
+{
+  const pro = tacticsFromSliders(55, 50, 50, 'Pro');
+  const plain = tacticsFromSliders(55, 50, 50);
+  check(
+    'Pro tactics identical to plain sliders',
+    pro.pressRange === plain.pressRange && pro.tackleRange === plain.tackleRange && pro.speedScale === plain.speedScale,
+    `pressRange=${pro.pressRange} tackleRange=${pro.tackleRange} speedScale=${pro.speedScale}`,
+  );
+  check(
+    'Pro match fingerprint matches v1 (seed 424242)',
+    fpA === 'e53be0889fb3d244',
+    `fingerprint=${fpA}`,
+  );
+  const casual = tacticsFromSliders(55, 50, 50, 'Casual');
+  const legend = tacticsFromSliders(55, 50, 50, 'Legend');
+  check(
+    'Casual softer, Legend harder than Pro',
+    casual.pressRange < pro.pressRange && casual.speedScale < pro.speedScale && legend.pressRange > pro.pressRange && legend.speedScale > pro.speedScale,
+    `casual press=${casual.pressRange.toFixed(1)} speed=${casual.speedScale.toFixed(3)} | legend press=${legend.pressRange.toFixed(1)} speed=${legend.speedScale.toFixed(3)}`,
+  );
+  for (const difficulty of DIFFICULTIES) {
+    const w = createMatch({ mode: '5v5', seed: 20261207, human: false, difficulty });
+    runToEnd(w);
+    check(
+      `${difficulty} 5v5 reaches full time`,
+      w.phase === 'result' && w.tick >= 60 && w.difficulty === difficulty,
+      `tick=${w.tick} score RED ${w.score.red}-${w.score.blue} BLUE winner=${w.winner}`,
+    );
+  }
+  check(
+    'formation presets cover all formations',
+    ['Balanced', 'Attacking', 'Defensive'].every((f) => FORMATION_PRESETS[f] && FORMATION_PRESETS[f].pressing >= 0 && FORMATION_PRESETS[f].pressing <= 100),
+    Object.entries(FORMATION_PRESETS).map(([f, p]) => `${f}=${p.pressing}/${p.tempo}/${p.width}`).join(' '),
+  );
+}
 
 // ---- scripted human input in the simulation --------------------------------
 report('== scripted human input (simulation) ==');
@@ -265,6 +303,15 @@ try {
   check('screenshot staging renders result screen', shotScreen === 'result', `screen=${shotScreen}`);
   check('no console errors in staged shot', shotSession.consoleErrors.length === 0, shotSession.consoleErrors.join(' | ') || 'clean');
   shotSession.ws.close();
+
+  for (const [shot, expected] of [['cover', 'play'], ['goal', 'play'], ['tactics', 'tactics']]) {
+    const s = await cdpSession(`http://127.0.0.1:${PORT}/?shot=${shot}&seed=20261207`);
+    await waitFor(async () => (await s.evaluate('window.__shotReady === true')) === true, 10000, `${shot} staging`);
+    const scr = await s.evaluate('window.__game.screen');
+    check(`staged ${shot} renders ${expected} screen`, scr === expected, `screen=${scr}`);
+    check(`no console errors in staged ${shot}`, s.consoleErrors.length === 0, s.consoleErrors.join(' | ') || 'clean');
+    s.ws.close();
+  }
 } catch (err) {
   check('browser playtest completed', false, String(err.message || err));
 } finally {

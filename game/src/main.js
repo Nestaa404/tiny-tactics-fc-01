@@ -3,7 +3,7 @@
 // replays, sound triggers, and the screenshot staging hook. The match
 // itself lives in world.js; this file only drives and displays it.
 
-import { STEP, VIEW_W, VIEW_H } from './config.js';
+import { STEP, VIEW_W, VIEW_H, FORMATION_PRESETS, DIFFICULTIES } from './config.js';
 import { createMatch, stepMatch, clockText, possessionPercent } from './world.js';
 import {
   createVisualState, spawnConfetti, stepConfetti, drawConfetti, drawCrowd,
@@ -27,6 +27,7 @@ const visual = createVisualState();
 
 const ui = {
   formation: 'Balanced',
+  difficulty: 'Pro',
   mode: params.get('mode') || '5v5',
   pressing: 55,
   tempo: 50,
@@ -57,6 +58,7 @@ function matchOptions(human) {
   return {
     mode: ui.mode,
     formation: ui.formation,
+    difficulty: ui.difficulty,
     pressing: ui.pressing,
     tempo: ui.tempo,
     width: ui.width,
@@ -148,7 +150,20 @@ const input = createInput(canvas, {
       const layout = tacticsLayout();
       const fb = hitButton(layout.formations, x, y);
       if (fb) {
+        // A formation is a preset: it also sets the coach sliders.
         ui.formation = fb.id.split(':')[1];
+        const preset = FORMATION_PRESETS[ui.formation];
+        if (preset) {
+          ui.pressing = preset.pressing;
+          ui.tempo = preset.tempo;
+          ui.width = preset.width;
+        }
+        refreshPreview();
+        return true;
+      }
+      const db = hitButton(layout.difficulties, x, y);
+      if (db) {
+        ui.difficulty = db.id.split(':')[1];
         refreshPreview();
         return true;
       }
@@ -222,6 +237,10 @@ const input = createInput(canvas, {
       if (key === '1') ui.mode = '1v1';
       else if (key === '2') ui.mode = '3v3';
       else if (key === '3') ui.mode = '5v5';
+      else if (key === 'd') {
+        const i = DIFFICULTIES.indexOf(ui.difficulty);
+        ui.difficulty = DIFFICULTIES[(i + 1) % DIFFICULTIES.length];
+      }
       else if (key === '[' || key === ']') {
         const ids = ['pressing', 'tempo', 'width'];
         const i = ids.indexOf(ui.focusedSlider);
@@ -331,7 +350,7 @@ function frame(now) {
   const active = screen === 'replay' ? replayWorld : world;
   if (active && active.celebration && !celebrationSeen) {
     celebrationSeen = true;
-    spawnConfetti(visual, 90);
+    spawnConfetti(visual, 150);
   }
   if (active && !active.celebration) celebrationSeen = false;
   stepConfetti(visual, dtReal);
@@ -347,7 +366,7 @@ if (shotName) {
   Object.assign(ui, staged.ui);
   visual.time = staged.visualTime;
   if (staged.confettiSteps > 0) {
-    spawnConfetti(visual, 170);
+    spawnConfetti(visual, 280);
     for (let i = 0; i < staged.confettiSteps; i++) stepConfetti(visual, 1 / 60);
   }
 } else {

@@ -51,6 +51,26 @@ export const MODE_ORDER = ['1v1', '3v3', '5v5'];
 
 export const FORMATIONS = ['Balanced', 'Attacking', 'Defensive'];
 
+// Formation presets: picking a formation on the tactics screen also sets
+// the three coach sliders to that style's values. The coach can still
+// drag the sliders afterwards to fine-tune the preset.
+export const FORMATION_PRESETS = {
+  Balanced: { pressing: 55, tempo: 50, width: 50 },
+  Attacking: { pressing: 72, tempo: 68, width: 62 },
+  Defensive: { pressing: 38, tempo: 42, width: 36 },
+};
+
+// Difficulty bends the opposing (blue) AI only: Casual presses softer and
+// runs a touch slower, Legend presses harder and runs a touch faster.
+// Pro is the neutral setting - every multiplier is exactly 1, so a Pro
+// match plays identically to the original game.
+export const DIFFICULTIES = ['Casual', 'Pro', 'Legend'];
+export const DIFFICULTY_KNOBS = {
+  Casual: { speed: 0.92, press: 0.82, tackle: 0.88 },
+  Pro: { speed: 1, press: 1, tackle: 1 },
+  Legend: { speed: 1.08, press: 1.18, tackle: 1.12 },
+};
+
 // Kit colours: red attacks right, blue attacks left. High contrast on grass.
 export const TEAM_STYLE = {
   red: { name: 'RED', shirt: '#e33b3b', shirtDark: '#a81f1f', shorts: '#ffffff', skin: '#f2c79b', label: '#ff5a4e' },
@@ -75,16 +95,19 @@ export const BALL_FRICTION = 0.55; // velocity kept per second while rolling
 export const BALL_GRAVITY = 620; // pulls a risen shot back to the grass
 
 // How the three coach sliders map onto the simulation. Each slider is 0..100.
-export function tacticsFromSliders(pressing, tempo, width) {
+// The optional difficulty scales the derived knobs for the opposing AI;
+// 'Pro' (the default) multiplies everything by exactly 1.
+export function tacticsFromSliders(pressing, tempo, width, difficulty) {
+  const knobs = DIFFICULTY_KNOBS[difficulty] || DIFFICULTY_KNOBS.Pro;
   return {
     pressing: pressing / 100,
     tempo: tempo / 100,
     width: width / 100,
     // Derived knobs the AI actually reads:
-    pressRange: 120 + pressing * 2.2, // how far from the carrier pressing starts
+    pressRange: (120 + pressing * 2.2) * knobs.press, // how far from the carrier pressing starts
     pressers: pressing > 66 ? 2 : 1, // players sent to hunt the ball
-    tackleRange: 34 + pressing * 0.12,
-    speedScale: 0.88 + (tempo / 100) * 0.3, // legs move faster at high tempo
+    tackleRange: (34 + pressing * 0.12) * knobs.tackle,
+    speedScale: (0.88 + (tempo / 100) * 0.3) * knobs.speed, // legs move faster at high tempo
     decisionHaste: 0.7 + (tempo / 100) * 0.6, // shoot/pass thresholds loosen
     spread: 0.72 + (width / 100) * 0.56, // formation width around the centre
   };
@@ -93,6 +116,7 @@ export function tacticsFromSliders(pressing, tempo, width) {
 export const DEFAULT_TACTICS = {
   mode: '5v5',
   formation: 'Balanced',
+  difficulty: 'Pro',
   pressing: 55,
   tempo: 50,
   width: 50,

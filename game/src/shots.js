@@ -33,6 +33,7 @@ function setTicker(world, lines) {
 function baseUi() {
   return {
     formation: 'Balanced',
+    difficulty: 'Pro',
     mode: '5v5',
     pressing: 55,
     tempo: 50,
@@ -47,43 +48,49 @@ function baseUi() {
   };
 }
 
-// 1-cover: RED 1-0 up at 00:17, the number 9 about to shoot at the blue
-// box while team-mates sprint and pass around him.
+// 1-cover: a midfield duel at RED 2-1, 00:24. Both teams are spread
+// across both halves: red's number 9 sprints through the centre circle
+// with the ball (trail showing), blue's 9 closes in to tackle, red 8
+// has just played the pass, and support runners arrive on both flanks.
 function stageCover(seed) {
   const world = createMatch({ mode: '5v5', seed, human: false });
-  runToTick(world, 18);
-  world.score.red = 1;
-  world.score.blue = 0;
-  world.tick = 34;
+  runToTick(world, 20);
+  world.score.red = 2;
+  world.score.blue = 1;
+  world.tick = 48; // 48 ticks x 0.5s = 00:24 on the clock
   world.tickTimer = 0;
   world.phase = 'play';
-  place(world, 'red-1', 134, 352, '');
-  place(world, 'red-4', 645, 298, 'MOVE');
-  place(world, 'red-8', 858, 252, 'SPRINT');
-  place(world, 'red-10', 934, 442, 'PASS');
-  place(world, 'red-9', 1014, 334, 'SHOOT');
-  place(world, 'blue-1', 1147, 370, 'MOVE');
-  place(world, 'blue-4', 1076, 398, 'TACKLE');
-  place(world, 'blue-8', 972, 264, 'MOVE');
-  place(world, 'blue-10', 876, 472, 'MOVE');
-  place(world, 'blue-9', 758, 332, 'SPRINT');
+  world.banner = '';
+  world.bannerTimer = 0;
+  world.celebration = null;
+  place(world, 'red-1', 150, 352, '');
+  place(world, 'red-4', 332, 372, 'MOVE');
+  place(world, 'red-8', 536, 252, 'PASS');
+  place(world, 'red-10', 556, 464, 'SPRINT');
+  place(world, 'red-9', 662, 338, 'SPRINT');
+  place(world, 'blue-1', 1146, 356, '');
+  place(world, 'blue-4', 788, 384, '');
+  place(world, 'blue-8', 898, 266, 'SPRINT');
+  place(world, 'blue-10', 496, 478, 'MOVE');
+  place(world, 'blue-9', 712, 296, 'TACKLE');
   world.ball.owner = 'red-9';
-  world.ball.x = 1030;
-  world.ball.y = 334;
+  world.ball.x = 680;
+  world.ball.y = 338;
   world.ball.z = 0;
   world.ball.trail = [
-    { x: 946, y: 428 },
-    { x: 972, y: 398 },
-    { x: 996, y: 368 },
-    { x: 1016, y: 344 },
+    { x: 586, y: 356 },
+    { x: 612, y: 350 },
+    { x: 636, y: 345 },
+    { x: 656, y: 341 },
+    { x: 670, y: 339 },
   ];
-  world.stats.shots.red = 3;
-  world.stats.shots.blue = 1;
-  world.stats.tacklesWon.red = 2;
-  world.stats.tacklesWon.blue = 1;
-  world.stats.possession.red = 9.4;
-  world.stats.possession.blue = 7.6;
-  setTicker(world, ['#8 PASS to #10', '#10 PASS to #9', '#9 SHOOT']);
+  world.stats.shots.red = 6;
+  world.stats.shots.blue = 4;
+  world.stats.tacklesWon.red = 4;
+  world.stats.tacklesWon.blue = 3;
+  world.stats.possession.red = 14.2;
+  world.stats.possession.blue = 9.8;
+  setTicker(world, ['#10 SPRINT to support', '#8 PASS to #9', '#9 SPRINT - #9 TACKLE incoming']);
   return { world, screen: 'play', ui: baseUi(), visualTime: 12.4, confettiSteps: 0 };
 }
 
@@ -128,17 +135,22 @@ function stageGoal(seed) {
   world.stats.possession.red = 11.8;
   world.stats.possession.blue = 8.7;
   setTicker(world, ['#8 PASS to #10', '#10 PASS to #9', '#9 SHOOT -> GOAL!']);
-  return { world, screen: 'play', ui: baseUi(), visualTime: 20.9, confettiSteps: 22 };
+  // visualTime 20.87 puts the crowd's shared leap wave at its peak
+  // (sin(7t) = 1), so the stand is caught at the top of its jump.
+  return { world, screen: 'play', ui: baseUi(), visualTime: 20.87, confettiSteps: 30 };
 }
 
-// 3-tactics: the coach's board over a mini pitch showing the 5v5 shape.
+// 3-tactics: the coach's board over a mini pitch showing the 5v5 shape,
+// with the Attacking formation preset applied to the sliders and the
+// Legend difficulty selected.
 function stageTactics(seed) {
   const ui = baseUi();
   ui.formation = 'Attacking';
-  ui.pressing = 65;
-  ui.tempo = 58;
-  ui.width = 44;
-  const world = createMatch({ mode: '5v5', seed, human: false, formation: 'Attacking', pressing: 65, tempo: 58, width: 44 });
+  ui.difficulty = 'Legend';
+  ui.pressing = 72;
+  ui.tempo = 68;
+  ui.width = 62;
+  const world = createMatch({ mode: '5v5', seed, human: false, formation: 'Attacking', difficulty: 'Legend', pressing: 72, tempo: 68, width: 62 });
   // Lay both teams out in their shapes so the mini pitch reads as a
   // formation diagram: red pushed up, blue sitting in a block.
   place(world, 'red-1', 140, 355, '');

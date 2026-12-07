@@ -22,6 +22,7 @@ export function createMatch(options) {
     seed,
     human: opts.human !== false,
     formation: opts.formation || 'Balanced',
+    difficulty: opts.difficulty || 'Pro',
     sliders: {
       pressing: opts.pressing === undefined ? 55 : opts.pressing,
       tempo: opts.tempo === undefined ? 50 : opts.tempo,
@@ -58,6 +59,9 @@ export function createMatch(options) {
     paused: false,
   };
   world.tactics = tacticsFromSliders(world.sliders.pressing, world.sliders.tempo, world.sliders.width);
+  // The opposing AI plays the same sliders bent by the difficulty. At
+  // Pro the multipliers are all 1, so oppTactics equals tactics exactly.
+  world.oppTactics = tacticsFromSliders(world.sliders.pressing, world.sliders.tempo, world.sliders.width, world.difficulty);
   world.formationFor = (team) => (team === 'red' ? world.formation : 'Balanced');
   world.note = (text) => {
     world.ticker.push({ tick: world.tick, text });
@@ -260,7 +264,9 @@ function tryCapture(world) {
 
 function movePlayer(world, p, dt, input) {
   const ball = world.ball;
-  const t = world.tactics;
+  // Blue AI legs run at the difficulty-bent speed; red (human and AI
+  // team-mates) always runs at the coach's slider speed.
+  const t = p.team === 'blue' ? world.oppTactics || world.tactics : world.tactics;
   const isActiveHuman = world.human && p.id === world.activeId && p.team === 'red';
   let vx = 0;
   let vy = 0;
@@ -338,7 +344,7 @@ function applyHumanActions(world, input) {
     } else if (act === 'pass' && world.ball.owner === active.id) {
       active.action = 'Pass';
       active.actionLabel = 'PASS';
-      active.labelTimer = 0.62;
+      active.labelTimer = 1.05;
       world.actionCounts.Pass += 1;
       world.log.push({ tick: world.tick, player: active.id, action: 'Pass' });
       doPass(active, world, { x: input.aimX, y: input.aimY });
@@ -348,7 +354,7 @@ function applyHumanActions(world, input) {
       const power = Number(act.split(':')[1] || 0.6);
       active.action = 'Shoot';
       active.actionLabel = 'SHOOT';
-      active.labelTimer = 0.62;
+      active.labelTimer = 1.05;
       world.actionCounts.Shoot += 1;
       world.log.push({ tick: world.tick, player: active.id, action: 'Shoot' });
       doShoot(active, world, power, input.aimY);
@@ -357,7 +363,7 @@ function applyHumanActions(world, input) {
     } else if (act === 'tackle' && world.ball.owner !== active.id) {
       active.action = 'Tackle';
       active.actionLabel = 'TACKLE';
-      active.labelTimer = 0.62;
+      active.labelTimer = 1.05;
       world.actionCounts.Tackle += 1;
       world.log.push({ tick: world.tick, player: active.id, action: 'Tackle' });
       const carrier = playerById(world.players, world.ball.owner);

@@ -4,7 +4,7 @@
 // full-time result screen. Button rectangles are defined here once and
 // shared with the input module, so what is drawn is exactly what clicks.
 
-import { VIEW_W, MODE_ORDER, FORMATIONS, TEAM_STYLE } from './config.js';
+import { VIEW_W, MODE_ORDER, FORMATIONS, DIFFICULTIES, TEAM_STYLE } from './config.js';
 import { clockText, possessionPercent } from './world.js';
 
 function panel(ctx, x, y, w, h, fill) {
@@ -159,14 +159,15 @@ export function drawPlayButtons(ctx, world, ui) {
 
 export function tacticsLayout() {
   return {
-    formations: FORMATIONS.map((name, i) => ({ id: `formation:${name}`, x: 24 + i * 104, y: 150, w: 98, h: 38, label: name.toUpperCase(), font: 13 })),
+    formations: FORMATIONS.map((name, i) => ({ id: `formation:${name}`, x: 24 + i * 104, y: 152, w: 98, h: 36, label: name.toUpperCase(), font: 13 })),
     sliders: [
-      { id: 'pressing', label: 'PRESSING', x: 24, y: 252, w: 296, h: 26 },
-      { id: 'tempo', label: 'TEMPO', x: 24, y: 316, w: 296, h: 26 },
-      { id: 'width', label: 'WIDTH', x: 24, y: 380, w: 296, h: 26 },
+      { id: 'pressing', label: 'PRESSING', x: 24, y: 238, w: 296, h: 26 },
+      { id: 'tempo', label: 'TEMPO', x: 24, y: 298, w: 296, h: 26 },
+      { id: 'width', label: 'WIDTH', x: 24, y: 358, w: 296, h: 26 },
     ],
-    modes: MODE_ORDER.map((name, i) => ({ id: `mode:${name}`, x: 24 + i * 104, y: 452, w: 98, h: 42, label: name, font: 19 })),
-    kickoff: { id: 'kickoff', x: 24, y: 508, w: 296, h: 56, label: 'KICK OFF', font: 26 },
+    difficulties: DIFFICULTIES.map((name, i) => ({ id: `difficulty:${name}`, x: 24 + i * 104, y: 416, w: 98, h: 38, label: name.toUpperCase(), font: 14 })),
+    modes: MODE_ORDER.map((name, i) => ({ id: `mode:${name}`, x: 24 + i * 104, y: 472, w: 98, h: 40, label: name, font: 19 })),
+    kickoff: { id: 'kickoff', x: 24, y: 524, w: 296, h: 52, label: 'KICK OFF', font: 26 },
   };
 }
 
@@ -208,13 +209,17 @@ export function drawTacticsPanel(ctx, ui) {
   ctx.fillStyle = '#cfe3ff';
   ctx.font = '700 13.5px Arial, sans-serif';
   ctx.fillText('Shape the team before kickoff.', 24, 118);
-  ctx.fillText('Sliders bend BOTH teams\' AI.', 24, 134);
+  ctx.fillText('A formation preset sets the sliders.', 24, 134);
   for (const b of layout.formations) button(ctx, b, b.label, ui.formation === b.label.charAt(0) + b.label.slice(1).toLowerCase(), '#1f7a3d');
   for (const s of layout.sliders) drawSlider(ctx, s, ui[s.id], ui.focusedSlider === s.id);
   ctx.textAlign = 'left';
   ctx.fillStyle = '#9fc0e8';
   ctx.font = '700 12.5px Arial, sans-serif';
-  ctx.fillText('Drag sliders, or [ ] select and + / - adjust.', 24, 432);
+  ctx.fillText('Drag sliders, or [ ] select and + / - adjust.', 24, 392);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 16px Arial, sans-serif';
+  ctx.fillText('DIFFICULTY', 24, 406);
+  for (const b of layout.difficulties) button(ctx, b, b.label, ui.difficulty === b.label.charAt(0) + b.label.slice(1).toLowerCase(), '#8a6d1f');
   for (const b of layout.modes) button(ctx, b, b.label, ui.mode === b.label, '#1f7a3d');
   button(ctx, layout.kickoff, layout.kickoff.label, true, '#1f9d4d');
   ctx.textAlign = 'left';
@@ -225,11 +230,11 @@ export function drawTacticsPanel(ctx, ui) {
     'Pass: J or click       Shoot: hold K / Space',
     'Sprint: Shift          Tackle: L',
     'Switch: Q / Tab        Pause: P    Restart: R',
-    'You coach RED. AI picks 1 of 7 actions',
-    'every 0.5s: Idle Move Pass Shoot Sprint',
-    'Tackle Clear. Watch the labels!',
+    'Difficulty (D) bends the BLUE AI.',
+    'AI picks 1 of 7 actions every 0.5s:',
+    'Idle Move Pass Shoot Sprint Tackle Clear',
   ];
-  help.forEach((line, i) => ctx.fillText(line, 24, 590 + i * 16));
+  help.forEach((line, i) => ctx.fillText(line, 24, 592 + i * 15));
 }
 
 // Right-hand match plan: what the sliders mean, in bars a coach can read.
@@ -261,7 +266,7 @@ export function drawMatchPlan(ctx, ui, lastMatch) {
   ctx.fillStyle = '#cfe3ff';
   ctx.font = '700 14px Arial, sans-serif';
   ctx.fillText('AI ACTIONS EVERY TICK:  IDLE  MOVE  PASS  SHOOT  SPRINT  TACKLE  CLEAR', 392, 632);
-  ctx.fillText(`FORMATION: ${ui.formation.toUpperCase()}   MODE: ${ui.mode}   MATCH: 60 TICKS x 0.5s = 30 SECONDS`, 392, 656);
+  ctx.fillText(`FORMATION: ${ui.formation.toUpperCase()}   DIFFICULTY: ${(ui.difficulty || 'Pro').toUpperCase()}   MODE: ${ui.mode}   MATCH: 60 TICKS x 0.5s`, 392, 656);
   if (lastMatch) {
     ctx.fillStyle = '#ffd23e';
     ctx.font = '900 15px Arial, sans-serif';

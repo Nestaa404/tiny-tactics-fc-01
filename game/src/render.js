@@ -12,6 +12,16 @@ import {
 import { makeRng } from './rng.js';
 import { postPositions } from './ball.js';
 
+// Drawn sizes are larger than the physics bodies so kits, the ball and
+// action labels stay readable when a screenshot shrinks to thumbnail
+// size. PLAYER_R and BALL_R in config.js still drive the simulation;
+// these multipliers exist only in this file.
+const PLAYER_DRAW_SCALE = 1.45;
+const BALL_DRAW_SCALE = 1.4;
+// The labels that carry the tactics story. They render biggest and stay
+// up longest; MOVE and IDLE are background information.
+const KEY_LABELS = new Set(['PASS', 'SHOOT', 'SPRINT', 'TACKLE', 'CLEAR']);
+
 // A view maps pitch coordinates to screen pixels. The full match view is
 // 1:1; the tactics screen shrinks the same pitch into a mini diagram.
 export function fullView() {
@@ -36,14 +46,24 @@ export function createVisualState() {
   const rng = makeRng(987654);
   const crowd = [];
   const shirts = ['#e8e8e8', '#f4c542', '#5aa2e8', '#e86a5a', '#7ac74f', '#b48ce8', '#f2f2f2', '#e88cc0'];
-  for (let row = 0; row < 3; row++) {
-    for (let i = 0; i < 86; i++) {
-      crowd.push({
-        x: 26 + i * 14.4 + rng.range(-2, 2),
-        y: 74 + row * 13,
-        colour: shirts[Math.floor(rng.next() * shirts.length)],
-        phase: rng.range(0, Math.PI * 2),
-      });
+  // Two-tier stand: a denser upper tier of smaller fans behind a walkway,
+  // and a front tier of larger fans closer to the pitch.
+  const tiers = [
+    { rows: [71, 80], count: 108, spacing: 11.6, x0: 20, size: 3.3, jump: 9 },
+    { rows: [92, 100], count: 86, spacing: 14.6, x0: 24, size: 4.6, jump: 13 },
+  ];
+  for (const tier of tiers) {
+    for (const rowY of tier.rows) {
+      for (let i = 0; i < tier.count; i++) {
+        crowd.push({
+          x: tier.x0 + i * tier.spacing + rng.range(-1.6, 1.6),
+          y: rowY + rng.range(-0.8, 0.8),
+          size: tier.size,
+          jumpAmp: tier.jump,
+          colour: shirts[Math.floor(rng.next() * shirts.length)],
+          phase: rng.range(0, Math.PI * 2),
+        });
+      }
     }
   }
   return { crowd, confetti: [], time: 0, confettiSeeded: false };
@@ -56,9 +76,9 @@ export function spawnConfetti(visual, count) {
     visual.confetti.push({
       x: rng.range(240, 1040),
       y: rng.range(-40, 180),
-      vx: rng.range(-26, 26),
-      vy: rng.range(46, 120),
-      size: rng.range(4, 8),
+      vx: rng.range(-30, 30),
+      vy: rng.range(42, 128),
+      size: rng.range(4.5, 9.5),
       colour: colours[Math.floor(rng.next() * colours.length)],
       spin: rng.range(0, Math.PI * 2),
       spinSpeed: rng.range(-4, 4),
@@ -87,22 +107,48 @@ export function drawConfetti(ctx, visual) {
   }
 }
 
-// The stands: rows of supporters above the far touchline. They bounce
-// gently all match and leap when a goal celebration is running.
+// The stands: a two-tier stand above the far touchline. Supporters
+// bounce gently all match; on a goal they leap high with arms raised.
+// The leap is mostly in sync (a shared wave with a small per-fan phase)
+// so a goal screenshot catches the whole stand near the top of its jump.
 export function drawCrowd(ctx, visual, celebrating) {
+  // Upper tier, walkway divider, lower tier, top rail.
+  ctx.fillStyle = '#16233c';
+  ctx.fillRect(0, 62, 1280, 25);
+  ctx.fillStyle = '#2c4470';
+  ctx.fillRect(0, 86, 1280, 3);
   ctx.fillStyle = '#1d2b45';
-  ctx.fillRect(0, 62, 1280, 52);
-  ctx.fillStyle = '#26385c';
-  ctx.fillRect(0, 62, 1280, 6);
+  ctx.fillRect(0, 89, 1280, 27);
+  ctx.fillStyle = '#3a5a8c';
+  ctx.fillRect(0, 62, 1280, 4);
   for (const fan of visual.crowd) {
     const jump = celebrating
-      ? Math.abs(Math.sin(visual.time * 9 + fan.phase)) * 7
+      ? Math.abs(Math.sin(visual.time * 7 + fan.phase * 0.35)) * fan.jumpAmp
       : Math.sin(visual.time * 1.6 + fan.phase) * 0.8;
+    const fy = fan.y - jump;
+    const r = fan.size;
+    // Raised arms at the top of a goal leap: two bright hands above the
+    // head, joined to the shoulders by short strokes.
+    if (celebrating && jump > fan.jumpAmp * 0.5) {
+      ctx.strokeStyle = fan.colour;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(fan.x - r * 0.7, fy + r * 0.8);
+      ctx.lineTo(fan.x - r * 1.25, fy - r * 1.5);
+      ctx.moveTo(fan.x + r * 0.7, fy + r * 0.8);
+      ctx.lineTo(fan.x + r * 1.25, fy - r * 1.5);
+      ctx.stroke();
+      ctx.fillStyle = '#ffe9c9';
+      ctx.beginPath();
+      ctx.arc(fan.x - r * 1.25, fy - r * 1.6, 1.7, 0, Math.PI * 2);
+      ctx.arc(fan.x + r * 1.25, fy - r * 1.6, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = fan.colour;
     ctx.beginPath();
-    ctx.arc(fan.x, fan.y - jump, 4.6, 0, Math.PI * 2);
+    ctx.arc(fan.x, fy, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillRect(fan.x - 4.4, fan.y - jump + 3.4, 8.8, 5);
+    ctx.fillRect(fan.x - r * 0.95, fy + r * 0.72, r * 1.9, r * 1.05);
   }
 }
 
@@ -240,80 +286,127 @@ export function drawGoals(ctx, view) {
 function drawPlayerBody(ctx, view, p, world) {
   const s = view.scale;
   const pos = toScreen(view, p.x, p.y);
-  const r = PLAYER_R * s;
+  const r = PLAYER_R * PLAYER_DRAW_SCALE * s;
   const style = p.isKeeper ? KEEPER_STYLE[p.team] : TEAM_STYLE[p.team];
   // Ground shadow.
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.beginPath();
-  ctx.ellipse(pos.x + 2 * s, pos.y + r * 0.72, r * 0.92, r * 0.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(pos.x + 2 * s, pos.y + r * 0.74, r * 0.94, r * 0.4, 0, 0, Math.PI * 2);
   ctx.fill();
   // Active-player ring for the human's controlled man.
   if (world.human && p.id === world.activeId && world.phase !== 'result') {
     ctx.strokeStyle = '#ffe14d';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, r + 4.5 * s, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y, r + 5 * s, 0, Math.PI * 2);
     ctx.stroke();
   }
-  // Shirt disc with a darker rim, shorts band, and a head toward facing.
+  // Shirt disc. The kit pattern is clipped inside the disc: RED wears a
+  // white chest band, BLUE a gold diagonal sash, keepers a dark band -
+  // three patterns that stay distinct when the image shrinks.
   ctx.fillStyle = style.shirt;
   ctx.beginPath();
   ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = style.shirtDark;
-  ctx.lineWidth = 2.4 * s;
-  ctx.stroke();
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+  ctx.clip();
+  if (p.isKeeper) {
+    ctx.fillStyle = style.shirtDark;
+    ctx.fillRect(pos.x - r, pos.y - r * 0.23, r * 2, r * 0.46);
+  } else if (p.team === 'red') {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(pos.x - r, pos.y - r * 0.23, r * 2, r * 0.46);
+    ctx.fillStyle = style.shirtDark;
+    ctx.fillRect(pos.x - r, pos.y + r * 0.23, r * 2, r * 0.09);
+  } else {
+    ctx.strokeStyle = '#ffd23e';
+    ctx.lineWidth = r * 0.44;
+    ctx.beginPath();
+    ctx.moveTo(pos.x - r * 0.85, pos.y - r * 0.85);
+    ctx.lineTo(pos.x + r * 0.85, pos.y + r * 0.85);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = r * 0.1;
+    ctx.beginPath();
+    ctx.moveTo(pos.x - r * 0.85, pos.y - r * 0.55);
+    ctx.lineTo(pos.x + r * 0.55, pos.y + r * 0.85);
+    ctx.stroke();
+  }
+  // Shorts band along the bottom of the disc.
   ctx.fillStyle = style.shorts;
   ctx.beginPath();
-  ctx.arc(pos.x, pos.y + r * 0.52, r * 0.62, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.arc(pos.x, pos.y + r * 0.58, r * 0.66, 0.12 * Math.PI, 0.88 * Math.PI);
   ctx.fill();
-  const hx = pos.x + Math.cos(p.facing) * r * 0.34;
-  const hy = pos.y + Math.sin(p.facing) * r * 0.34;
+  ctx.restore();
+  // Thin white outline so the disc lifts off the grass, with the darker
+  // shirt shade just inside it.
+  ctx.beginPath();
+  ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.6 * s;
+  ctx.stroke();
+  ctx.strokeStyle = style.shirtDark;
+  ctx.lineWidth = 1.1 * s;
+  ctx.stroke();
+  // Head toward the facing direction.
+  const hx = pos.x + Math.cos(p.facing) * r * 0.4;
+  const hy = pos.y + Math.sin(p.facing) * r * 0.4;
   ctx.fillStyle = TEAM_STYLE[p.team].skin;
   ctx.beginPath();
-  ctx.arc(hx, hy, r * 0.42, 0, Math.PI * 2);
+  ctx.arc(hx, hy, r * 0.38, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)';
   ctx.lineWidth = 1;
   ctx.stroke();
-  // Shirt number, big enough to read in a thumbnail.
-  ctx.fillStyle = p.team === 'red' && !p.isKeeper ? '#ffffff' : '#ffffff';
-  ctx.font = `900 ${Math.round(15 * s)}px Arial, sans-serif`;
+  // Shirt number, big and outlined so it reads in a thumbnail.
+  ctx.font = `900 ${Math.round(19 * s)}px Arial, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(String(p.number), pos.x, pos.y + r * 0.08);
+  ctx.strokeStyle = 'rgba(10,16,28,0.78)';
+  ctx.lineWidth = 3.6 * s;
+  ctx.strokeText(String(p.number), pos.x, pos.y + r * 0.04);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(String(p.number), pos.x, pos.y + r * 0.04);
   // Stamina bar under the active player.
   if (world.human && p.id === world.activeId && world.phase !== 'result') {
-    const bw = 30 * s;
+    const bw = 38 * s;
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.fillRect(pos.x - bw / 2, pos.y + r + 4 * s, bw, 4.4 * s);
+    ctx.fillRect(pos.x - bw / 2, pos.y + r + 5 * s, bw, 4.6 * s);
     ctx.fillStyle = p.stamina > 45 ? '#37d67a' : p.stamina > 22 ? '#ffd23e' : '#ff5a4e';
-    ctx.fillRect(pos.x - bw / 2, pos.y + r + 4 * s, (bw * p.stamina) / 100, 4.4 * s);
+    ctx.fillRect(pos.x - bw / 2, pos.y + r + 5 * s, (bw * p.stamina) / 100, 4.6 * s);
   }
 }
 
 // The action label over a player's head: PASS, SHOOT, SPRINT and friends,
-// in a pill that stays readable when the screenshot shrinks.
-export function drawActionLabel(ctx, view, p) {
+// in a pill that stays readable when the screenshot shrinks. Key actions
+// (PASS/SHOOT/SPRINT/TACKLE/CLEAR) get the full 22px treatment and a
+// thick pill; MOVE and IDLE render smaller and dimmer, and a MOVE label
+// is skipped entirely when a key label is showing nearby, so the pitch
+// never fills with background labels around the decisive action.
+export function drawActionLabel(ctx, view, p, suppressMove) {
   if (!p.actionLabel || p.labelTimer <= 0) return;
   if (p.actionLabel === 'IDLE' && p.labelTimer < 0.2) return;
+  const text = p.actionLabel;
+  const key = KEY_LABELS.has(text);
+  if (text === 'MOVE' && suppressMove) return;
   const s = view.scale;
   const pos = toScreen(view, p.x, p.y);
-  const fontSize = Math.max(12, Math.round(16.5 * s));
+  const fontSize = key ? Math.max(14, Math.round(22 * s)) : Math.max(10, Math.round(15 * s));
   ctx.font = `900 ${fontSize}px Arial, sans-serif`;
-  const text = p.actionLabel;
-  const w = ctx.measureText(text).width + 12 * s;
-  const h = fontSize + 7 * s;
+  const w = ctx.measureText(text).width + (key ? 20 : 12) * s;
+  const h = fontSize + (key ? 11 : 7) * s;
   const x = pos.x - w / 2;
-  const y = pos.y - PLAYER_R * s - h - 7 * s;
-  ctx.fillStyle = 'rgba(10,16,28,0.82)';
+  const y = pos.y - PLAYER_R * PLAYER_DRAW_SCALE * s - h - 7 * s;
+  ctx.fillStyle = key ? 'rgba(10,16,28,0.93)' : 'rgba(10,16,28,0.6)';
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 5 * s);
+  ctx.roundRect(x, y, w, h, 6 * s);
   ctx.fill();
-  ctx.strokeStyle = TEAM_STYLE[p.team].label;
-  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = text === 'SHOOT' ? '#ffd23e' : TEAM_STYLE[p.team].label;
+  ctx.lineWidth = key ? 2.8 : 1.4;
   ctx.stroke();
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = key ? '#ffffff' : '#cfe3ff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, pos.x, y + h / 2 + 1);
@@ -322,48 +415,83 @@ export function drawActionLabel(ctx, view, p) {
 export function drawPlayers(ctx, view, world) {
   const sorted = [...world.players].sort((a, b) => a.y - b.y);
   for (const p of sorted) drawPlayerBody(ctx, view, p, world);
-  for (const p of sorted) drawActionLabel(ctx, view, p);
+  // Screen positions of the key labels on show, so MOVE labels near one
+  // can be dropped instead of competing with it.
+  const keySpots = sorted
+    .filter((p) => p.actionLabel && p.labelTimer > 0 && KEY_LABELS.has(p.actionLabel))
+    .map((p) => toScreen(view, p.x, p.y));
+  for (const p of sorted) {
+    let suppressMove = false;
+    if (p.actionLabel === 'MOVE') {
+      const pos = toScreen(view, p.x, p.y);
+      suppressMove = keySpots.some((k) => Math.hypot(k.x - pos.x, k.y - pos.y) < 135 * view.scale);
+    }
+    drawActionLabel(ctx, view, p, suppressMove);
+  }
 }
 
-// The ball: a speed trail, a shadow that slides away as the ball rises,
-// and a white ball with dark panels that grows with its height.
+// The ball: a bright speed trail drawn as a streak through the recent
+// positions, a shadow that grows and slides away as the ball rises on a
+// lob, and a white ball with dark panels that grows with its height.
 export function drawBall(ctx, view, world) {
   const s = view.scale;
   const ball = world.ball;
-  for (let i = 0; i < ball.trail.length; i++) {
-    const t = ball.trail[i];
-    const p = toScreen(view, t.x, t.y);
-    const a = (i / ball.trail.length) * 0.3;
-    ctx.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`;
+  const baseR = BALL_R * BALL_DRAW_SCALE * s;
+  const trailPts = ball.trail.map((t) => toScreen(view, t.x, t.y));
+  // Streak: a thick round-capped line through the trail, fading in.
+  if (trailPts.length > 1) {
+    for (let i = 1; i < trailPts.length; i++) {
+      const f = i / trailPts.length;
+      ctx.strokeStyle = `rgba(255,255,255,${(0.1 + f * 0.32).toFixed(3)})`;
+      ctx.lineWidth = baseR * (0.5 + f * 0.55);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(trailPts[i - 1].x, trailPts[i - 1].y);
+      ctx.lineTo(trailPts[i].x, trailPts[i].y);
+      ctx.stroke();
+    }
+  }
+  for (let i = 0; i < trailPts.length; i++) {
+    const f = (i + 1) / Math.max(1, trailPts.length);
+    ctx.fillStyle = `rgba(255,255,255,${(0.08 + f * 0.42).toFixed(3)})`;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, BALL_R * s * (0.5 + (i / ball.trail.length) * 0.5), 0, Math.PI * 2);
+    ctx.arc(trailPts[i].x, trailPts[i].y, baseR * (0.42 + f * 0.58), 0, Math.PI * 2);
     ctx.fill();
   }
   const pos = toScreen(view, ball.x, ball.y);
   const lift = ball.z * s;
-  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  // Lob shadow: bigger, darker and further offset the higher the ball
+  // flies, with a soft ring once the ball is clearly airborne.
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
   ctx.beginPath();
-  ctx.ellipse(pos.x + lift * 0.34, pos.y + lift * 0.5 + 3 * s, BALL_R * s * (1 + ball.z / 160), BALL_R * s * 0.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(pos.x + lift * 0.42, pos.y + lift * 0.6 + 3 * s, baseR * (1.05 + ball.z / 65), baseR * 0.55 * (1 + ball.z / 140), 0, 0, Math.PI * 2);
   ctx.fill();
-  const r = BALL_R * s * 1.18 * (1 + ball.z / 95);
-  const by = pos.y - lift * 0.55;
+  if (ball.z > 10) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(pos.x + lift * 0.42, pos.y + lift * 0.6 + 3 * s, baseR * (1.3 + ball.z / 55), baseR * 0.68 * (1 + ball.z / 120), 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  const r = baseR * (1 + ball.z / 90);
+  const by = pos.y - lift * 0.62;
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.arc(pos.x, by, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#33404f';
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = '#22303f';
+  ctx.lineWidth = 2.2;
   ctx.stroke();
   ctx.fillStyle = '#22303f';
   const spin = world.frame * 0.06;
   for (let i = 0; i < 3; i++) {
     const a = spin + (i * Math.PI * 2) / 3;
     ctx.beginPath();
-    ctx.arc(pos.x + Math.cos(a) * r * 0.55, by + Math.sin(a) * r * 0.55, r * 0.24, 0, Math.PI * 2);
+    ctx.arc(pos.x + Math.cos(a) * r * 0.56, by + Math.sin(a) * r * 0.56, r * 0.26, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.beginPath();
-  ctx.arc(pos.x, by, r * 0.26, 0, Math.PI * 2);
+  ctx.arc(pos.x, by, r * 0.28, 0, Math.PI * 2);
   ctx.fill();
 }
 
