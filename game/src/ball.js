@@ -17,6 +17,9 @@ export function makeBall() {
     passTo: null, // player id a pass is travelling toward
     lastTouch: null, // team that touched it last, decides corners and goal kicks
     shotBy: null, // player id whose shot is in flight, for GOAL tickers
+    shotCounted: false, // this shot already counted as on target (or blocked)
+    penalty: false, // the shot in flight is a penalty kick (marks "(pen)")
+    penaltyFlight: null, // 'goal' | 'save' | 'miss' while a penalty travels
     trail: [], // recent positions, drawn as a faint speed trail
   };
 }

@@ -6,12 +6,12 @@
 
 import {
   PITCH, TICK_SECONDS, MATCH_TICKS, GOLDEN_TICKS, STEP,
-  WALK_SPEED, SPRINT_SPEED, DRIBBLE_FACTOR, PLAYER_R, ACTIONS, tacticsFromSliders,
+  WALK_SPEED, SPRINT_SPEED, DRIBBLE_FACTOR, PLAYER_R, ACTIONS, TEAM_STYLE, tacticsFromSliders,
 } from './config.js';
 import { makeRng, hashText } from './rng.js';
-import { buildTeam, resetKickoff, homePosition } from './teams.js';
+import { buildTeam, resetKickoff, homePosition, playerName } from './teams.js';
 import { makeBall, stepBall, ballSpeed } from './ball.js';
-import { chooseAction, executeAction, doPass, doShoot, doTackle, playerById, dist, attackDir } from './ai.js';
+import { chooseAction, executeAction, doPass, doShoot, doTackle, doPenaltyShot, playerById, dist, attackDir } from './ai.js';
 
 export function createMatch(options) {
   const opts = options || {};
@@ -34,10 +34,16 @@ export function createMatch(options) {
     score: { red: 0, blue: 0 },
     stats: {
       shots: { red: 0, blue: 0 },
+      shotsOnTarget: { red: 0, blue: 0 },
       tackles: { red: 0, blue: 0 },
       tacklesWon: { red: 0, blue: 0 },
+      fouls: { red: 0, blue: 0 },
+      cards: { red: 0, blue: 0 },
+      penalties: { red: 0, blue: 0 },
       possession: { red: 0, blue: 0 },
     },
+    goalLog: [], // { team, scorerId, tick, minute, penalty } per goal
+    setpiece: null, // { kind: 'freekick' | 'penalty', takerId, readyTick }
     tick: 0,
     tickTimer: 0,
     frame: 0,
@@ -66,21 +72,27 @@ export function createMatch(options) {
   world.note = (text) => {
     world.ticker.push({ tick: world.tick, text });
     if (world.ticker.length > 14) world.ticker.shift();
-    if (text.includes('SHOOT') || text.includes('PASS') || text.includes('CLEAR')) world.events.push('kick');
+    if (text.includes('FOUL') || text.includes('PENALTY')) world.events.push('whistle');
+    else if (text.includes('SHOOT') || text.includes('PASS') || text.includes('CLEAR')) world.events.push('kick');
     else if (text.includes('TACKLE')) world.events.push('tackle');
     else if (text.includes('SAVE')) world.events.push('save');
   };
   resetKickoff(world.players, world.ball, world.formation, world.tactics, 'red');
   const first = playerById(world.players, world.ball.owner);
   world.activeId = first ? first.id : world.players.find((p) => p.team === 'red' && !p.isKeeper).id;
-  world.note('KICK OFF - RED to play');
+  world.note('KICK OFF - KALA to play');
   return world;
 }
 
+// The 30-second match is displayed as 90 minutes: each half-second
+// tick is a minute and a half of match time.
+export function matchMinute(world) {
+  return Math.floor(world.tick * 1.5);
+}
+
 export function clockText(world) {
-  const seconds = Math.min(99, world.tick * TICK_SECONDS + world.tickTimer);
-  const whole = Math.floor(seconds);
-  return `00:${String(whole).padStart(2, '0')}`;
+  if (world.goldenGoal && world.phase !== 'result') return '90+';
+  return `${Math.min(90, matchMinute(world))}'`;
 }
 
 export function possessionPercent(world) {
@@ -99,15 +111,34 @@ function endMatch(world) {
   world.phase = 'result';
   world.winner = world.score.red > world.score.blue ? 'red' : world.score.blue > world.score.red ? 'blue' : 'draw';
   world.events.push('whistle');
-  world.note(world.winner === 'draw' ? 'FULL TIME - DRAW' : `FULL TIME - ${world.winner.toUpperCase()} WIN`);
+  world.note(world.winner === 'draw' ? 'FULL TIME - DRAW' : `FULL TIME - ${TEAM_STYLE[world.winner].short} WIN`);
 }
 
 function onGoal(world, scoringTeam) {
   world.score[scoringTeam] += 1;
+  // A goal from a live shot was on target; a shot already counted at
+  // the keeper's save, or blocked on its way, is not counted twice.
+  if (world.ball.shotBy && !world.ball.shotCounted) world.stats.shotsOnTarget[scoringTeam] += 1;
   const shooter = playerById(world.players, world.ball.shotBy);
   world.lastScorer = shooter ? shooter.id : null;
-  if (shooter) world.note(`#${shooter.number} SHOOT -> GOAL!`);
-  world.note(`GOAL! ${scoringTeam.toUpperCase()} ${world.score.red}-${world.score.blue}`);
+  world.goalLog.push({
+    team: scoringTeam,
+    scorerId: shooter ? shooter.id : null,
+    tick: world.tick,
+    minute: matchMinute(world),
+    penalty: !!world.ball.penalty,
+  });
+  world.ball.penalty = false;
+  world.ball.penaltyFlight = null;
+  world.setpiece = null;
+  if (shooter) {
+    world.note(
+      world.goalLog[world.goalLog.length - 1].penalty
+        ? `PENALTY converted by ${playerName(shooter)}`
+        : `${playerName(shooter)} SHOOT -> GOAL!`,
+    );
+  }
+  world.note(`GOAL! ${TEAM_STYLE[scoringTeam].short} ${world.score.red}-${world.score.blue}`);
   world.phase = 'goal';
   world.goalTimer = 2;
   world.celebration = { team: scoringTeam, t: 0 };
@@ -148,9 +179,11 @@ function onOutSide(world) {
   }
   ball.passTo = null;
   ball.shotBy = null;
+  ball.penalty = false;
+  ball.penaltyFlight = null;
   world.restartTimer = 0.5;
-  setBanner(world, `THROW-IN ${team.toUpperCase()}`, 1.1);
-  world.note(`THROW-IN ${team.toUpperCase()}`);
+  setBanner(world, `THROW-IN ${TEAM_STYLE[team].short}`, 1.1);
+  world.note(`THROW-IN ${TEAM_STYLE[team].short}`);
   world.events.push('out');
 }
 
@@ -164,7 +197,13 @@ function onOutEnd(world) {
   ball.vz = 0;
   ball.z = 0;
   ball.passTo = null;
+  if (ball.penaltyFlight === 'miss') {
+    const taker = playerById(world.players, ball.shotBy);
+    if (taker) world.note(`PENALTY MISSED - ${playerName(taker)}`);
+  }
   ball.shotBy = null;
+  ball.penalty = false;
+  ball.penaltyFlight = null;
   if (ball.lastTouch === attacking) {
     // Attacker put it behind: goal kick for the defending keeper.
     const keeper = world.players.find((p) => p.team === defending && p.isKeeper);
@@ -175,8 +214,8 @@ function onOutEnd(world) {
       keeper.y = PITCH.cy;
       ball.owner = keeper.id;
     }
-    setBanner(world, `GOAL KICK ${defending.toUpperCase()}`, 1.1);
-    world.note(`GOAL KICK ${defending.toUpperCase()}`);
+    setBanner(world, `GOAL KICK ${TEAM_STYLE[defending].short}`, 1.1);
+    world.note(`GOAL KICK ${TEAM_STYLE[defending].short}`);
   } else {
     // Defender put it behind: corner for the attackers.
     ball.x = leftEnd ? PITCH.left + 12 : PITCH.right - 12;
@@ -188,8 +227,8 @@ function onOutEnd(world) {
       ball.owner = taker.id;
       if (attacking === 'red') world.activeId = taker.id;
     }
-    setBanner(world, `CORNER ${attacking.toUpperCase()}`, 1.1);
-    world.note(`CORNER ${attacking.toUpperCase()}`);
+    setBanner(world, `CORNER ${TEAM_STYLE[attacking].short}`, 1.1);
+    world.note(`CORNER ${TEAM_STYLE[attacking].short}`);
   }
   world.restartTimer = 0.5;
   world.events.push('out');
@@ -200,6 +239,29 @@ function onOutEnd(world) {
 function tryCapture(world) {
   const ball = world.ball;
   if (ball.owner || ball.z > 46) return;
+  // A penalty already decided by its seeded roll travels untouched:
+  // a goal-bound or missed kick cannot be intercepted, and a saved
+  // kick is held by the keeper when it reaches him.
+  if (ball.penaltyFlight === 'goal' || ball.penaltyFlight === 'miss') return;
+  if (ball.penaltyFlight === 'save') {
+    const keeper = world.players.find((p) => p.isKeeper && p.team !== ball.lastTouch);
+    if (keeper && dist(keeper, ball) < 32) {
+      ball.owner = keeper.id;
+      ball.vx = 0;
+      ball.vy = 0;
+      ball.vz = 0;
+      ball.z = 0;
+      world.stats.shotsOnTarget[ball.lastTouch] += 1;
+      ball.shotCounted = true;
+      world.note(`PENALTY SAVED by ${playerName(keeper)}`);
+      ball.shotBy = null;
+      ball.passTo = null;
+      ball.penalty = false;
+      ball.penaltyFlight = null;
+      ball.lastTouch = keeper.team;
+    }
+    return;
+  }
   const speed = ballSpeed(ball);
   const ordered = [...world.players].sort((a, b) => {
     const ra = a.id === ball.passTo ? 0 : 1;
@@ -212,6 +274,13 @@ function tryCapture(world) {
     const d = dist(p, ball);
     if (p.isKeeper) {
       if (d < 19 && ball.z < 46) {
+        // A shot the keeper reaches was on target, held or parried -
+        // credited to the shooter's team, once per shot.
+        if (ball.shotBy && !ball.shotCounted) {
+          const shooter = playerById(world.players, ball.shotBy);
+          world.stats.shotsOnTarget[shooter ? shooter.team : ball.lastTouch] += 1;
+          ball.shotCounted = true;
+        }
         if (speed > 430 && world.rng.chance(0.5)) {
           // Parried away from goal, still live.
           const dir = attackDir(p.team);
@@ -222,7 +291,7 @@ function tryCapture(world) {
           ball.shotBy = null;
           ball.noCaptureId = p.id;
           ball.noCaptureUntil = world.frame + 18;
-          world.note(`SAVE by #${p.number}`);
+          world.note(`SAVE by ${playerName(p)}`);
           return;
         }
         ball.owner = p.id;
@@ -230,7 +299,7 @@ function tryCapture(world) {
         ball.vy = 0;
         ball.vz = 0;
         ball.z = 0;
-        if (ball.shotBy) world.note(`SAVE by #${p.number}`);
+        if (ball.shotBy) world.note(`SAVE by ${playerName(p)}`);
         ball.shotBy = null;
         ball.passTo = null;
         ball.lastTouch = p.team;
@@ -241,9 +310,12 @@ function tryCapture(world) {
     const reach = p.id === ball.passTo ? 21 : 16;
     if (d < reach && ball.z < 30) {
       if (speed > 560 && world.rng.chance(0.45)) {
+        // Blocked: the shot is spent as an on-target attempt, though a
+        // deflection can still carry it in for the original shooter.
         ball.vx *= 0.4;
         ball.vy *= 0.4;
         ball.lastTouch = p.team;
+        ball.shotCounted = true;
         ball.noCaptureId = p.id;
         ball.noCaptureUntil = world.frame + 10;
         return;
@@ -310,6 +382,7 @@ function movePlayer(world, p, dt, input) {
   if (Math.hypot(vx, vy) > 8) p.facing = Math.atan2(vy, vx);
   else if (ball.owner === p.id) p.facing = attackDir(p.team) === 1 ? 0 : Math.PI;
   if (p.labelTimer > 0) p.labelTimer -= dt;
+  if (p.cardTimer > 0) p.cardTimer -= dt;
 }
 
 function separatePlayers(world) {
@@ -348,6 +421,7 @@ function applyHumanActions(world, input) {
       world.actionCounts.Pass += 1;
       world.log.push({ tick: world.tick, player: active.id, action: 'Pass' });
       doPass(active, world, { x: input.aimX, y: input.aimY });
+      if (world.setpiece && world.setpiece.takerId === active.id) world.setpiece = null;
       world.ball.noCaptureId = active.id;
       world.ball.noCaptureUntil = world.frame + 14;
     } else if (act.startsWith('shoot') && world.ball.owner === active.id) {
@@ -357,7 +431,10 @@ function applyHumanActions(world, input) {
       active.labelTimer = 1.05;
       world.actionCounts.Shoot += 1;
       world.log.push({ tick: world.tick, player: active.id, action: 'Shoot' });
-      doShoot(active, world, power, input.aimY);
+      // The human's penalty is taken with the same seeded roll as the AI's.
+      if (world.setpiece && world.setpiece.kind === 'penalty' && world.setpiece.takerId === active.id) doPenaltyShot(active, world);
+      else doShoot(active, world, power, input.aimY);
+      if (world.setpiece && world.setpiece.takerId === active.id) world.setpiece = null;
       world.ball.noCaptureId = active.id;
       world.ball.noCaptureUntil = world.frame + 14;
     } else if (act === 'tackle' && world.ball.owner !== active.id) {
@@ -379,6 +456,8 @@ function applyHumanActions(world, input) {
 
 function decideTick(world) {
   world.tick += 1;
+  // A set piece whose taker no longer holds the ball is spent.
+  if (world.setpiece && world.ball.owner !== world.setpiece.takerId) world.setpiece = null;
   // Alternate who decides first each tick so neither team always reacts
   // to fresher information than the other.
   const order = world.tick % 2 === 0 ? world.players : [...world.players].reverse();
@@ -519,5 +598,7 @@ export function runToTick(world, targetTick, maxFrames) {
 // A fingerprint of everything that happened: same seed, same fingerprint.
 export function matchFingerprint(world) {
   const lines = world.log.map((e) => `${e.tick}:${e.player}:${e.action}`).join('|');
-  return hashText(`${world.score.red}-${world.score.blue}#${lines}`);
+  const goals = world.goalLog.map((g) => `${g.tick}:${g.team}:${g.scorerId}:${g.penalty ? 'pen' : 'open'}`).join('|');
+  const discipline = `${world.stats.fouls.red}/${world.stats.fouls.blue}/${world.stats.cards.red}/${world.stats.cards.blue}/${world.stats.penalties.red}/${world.stats.penalties.blue}`;
+  return hashText(`${world.score.red}-${world.score.blue}#${lines}#${goals}#${discipline}`);
 }

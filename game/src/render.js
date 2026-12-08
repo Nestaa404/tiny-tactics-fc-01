@@ -1,8 +1,10 @@
 // Drawing the match for TINY TACTICS FC: striped grass with full markings,
-// netted goals, a crowd that jumps when a goal goes in, readable kits with
-// shirt numbers, action labels over heads, a ball that rises with an offset
-// shadow, and confetti. Everything is canvas vector art drawn from the
-// world state - no image files, so the game plays fully offline.
+// netted goals, a four-sided stadium whose crowd jumps when a goal goes
+// in, floodlights in the corners, readable kits with shirt numbers,
+// action labels over heads, a ball that rises with an offset shadow,
+// and confetti kept clear of the HUD. Everything is canvas vector art
+// drawn from the world state - no image files, so the game plays fully
+// offline.
 
 import {
   PITCH, GOAL_HALF, GOAL_DEPTH, POST_R, BOX_DEPTH, BOX_HALF, SIX_DEPTH, SIX_HALF,
@@ -11,6 +13,7 @@ import {
 } from './config.js';
 import { makeRng } from './rng.js';
 import { postPositions } from './ball.js';
+import { playerName } from './teams.js';
 
 // Drawn sizes are larger than the physics bodies so kits, the ball and
 // action labels stay readable when a screenshot shrinks to thumbnail
@@ -20,7 +23,7 @@ const PLAYER_DRAW_SCALE = 1.45;
 const BALL_DRAW_SCALE = 1.4;
 // The labels that carry the tactics story. They render biggest and stay
 // up longest; MOVE and IDLE are background information.
-const KEY_LABELS = new Set(['PASS', 'SHOOT', 'SPRINT', 'TACKLE', 'CLEAR']);
+const KEY_LABELS = new Set(['PASS', 'SHOOT', 'SPRINT', 'TACKLE', 'CLEAR', 'FOUL']);
 
 // A view maps pitch coordinates to screen pixels. The full match view is
 // 1:1; the tactics screen shrinks the same pitch into a mini diagram.
@@ -66,7 +69,35 @@ export function createVisualState() {
       }
     }
   }
-  return { crowd, confetti: [], time: 0, confettiSeeded: false };
+  // Near-side stand: one row of heads over the advertising boards.
+  const bottomCrowd = [];
+  for (let i = 0; i < 96; i++) {
+    bottomCrowd.push({
+      x: 26 + i * 12.8 + rng.range(-1.4, 1.4),
+      y: 597 + rng.range(-0.6, 0.6),
+      size: 3.1,
+      jumpAmp: 6,
+      colour: shirts[Math.floor(rng.next() * shirts.length)],
+      phase: rng.range(0, Math.PI * 2),
+    });
+  }
+  // Short stands behind each goal, three columns of fans a side.
+  const sideCrowd = [];
+  for (const cols of [[18, 32, 46], [1234, 1248, 1262]]) {
+    for (const colX of cols) {
+      for (let y = 172; y <= 545; y += 17) {
+        sideCrowd.push({
+          x: colX + rng.range(-1.2, 1.2),
+          y: y + rng.range(-1.2, 1.2),
+          size: 3,
+          jumpAmp: 6,
+          colour: shirts[Math.floor(rng.next() * shirts.length)],
+          phase: rng.range(0, Math.PI * 2),
+        });
+      }
+    }
+  }
+  return { crowd, bottomCrowd, sideCrowd, confetti: [], time: 0, confettiSeeded: false };
 }
 
 export function spawnConfetti(visual, count) {
@@ -97,6 +128,12 @@ export function stepConfetti(visual, dt) {
 }
 
 export function drawConfetti(ctx, visual) {
+  // Confetti falls over the stadium only: clipped to the stands and
+  // pitch so it never covers the scoreboard, ticker or buttons.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 62, 1280, 550);
+  ctx.clip();
   for (const c of visual.confetti) {
     ctx.save();
     ctx.translate(c.x, c.y);
@@ -105,12 +142,46 @@ export function drawConfetti(ctx, visual) {
     ctx.fillRect(-c.size / 2, -c.size / 4, c.size, c.size / 2);
     ctx.restore();
   }
+  ctx.restore();
 }
 
-// The stands: a two-tier stand above the far touchline. Supporters
-// bounce gently all match; on a goal they leap high with arms raised.
-// The leap is mostly in sync (a shared wave with a small per-fan phase)
-// so a goal screenshot catches the whole stand near the top of its jump.
+// One supporter: a head and shoulders that bounce gently all match
+// and leap high with arms raised on a goal. The leap is mostly in
+// sync (a shared wave with a small per-fan phase) so a goal
+// screenshot catches the whole stand near the top of its jump.
+function drawFan(ctx, visual, fan, celebrating) {
+  const jump = celebrating
+    ? Math.abs(Math.sin(visual.time * 7 + fan.phase * 0.35)) * fan.jumpAmp
+    : Math.sin(visual.time * 1.6 + fan.phase) * 0.8;
+  const fy = fan.y - jump;
+  const r = fan.size;
+  // Raised arms at the top of a goal leap: two bright hands above the
+  // head, joined to the shoulders by short strokes.
+  if (celebrating && jump > fan.jumpAmp * 0.5) {
+    ctx.strokeStyle = fan.colour;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(fan.x - r * 0.7, fy + r * 0.8);
+    ctx.lineTo(fan.x - r * 1.25, fy - r * 1.5);
+    ctx.moveTo(fan.x + r * 0.7, fy + r * 0.8);
+    ctx.lineTo(fan.x + r * 1.25, fy - r * 1.5);
+    ctx.stroke();
+    ctx.fillStyle = '#ffe9c9';
+    ctx.beginPath();
+    ctx.arc(fan.x - r * 1.25, fy - r * 1.6, 1.7, 0, Math.PI * 2);
+    ctx.arc(fan.x + r * 1.25, fy - r * 1.6, 1.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = fan.colour;
+  ctx.beginPath();
+  ctx.arc(fan.x, fy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(fan.x - r * 0.95, fy + r * 0.72, r * 1.9, r * 1.05);
+}
+
+// The far stand (two tiers above the far touchline) and the short
+// stands behind each goal. The near-side stand is drawn after the
+// pitch by drawNearStand, since the pitch apron overlaps its strip.
 export function drawCrowd(ctx, visual, celebrating) {
   // Upper tier, walkway divider, lower tier, top rail.
   ctx.fillStyle = '#16233c';
@@ -121,34 +192,46 @@ export function drawCrowd(ctx, visual, celebrating) {
   ctx.fillRect(0, 89, 1280, 27);
   ctx.fillStyle = '#3a5a8c';
   ctx.fillRect(0, 62, 1280, 4);
-  for (const fan of visual.crowd) {
-    const jump = celebrating
-      ? Math.abs(Math.sin(visual.time * 7 + fan.phase * 0.35)) * fan.jumpAmp
-      : Math.sin(visual.time * 1.6 + fan.phase) * 0.8;
-    const fy = fan.y - jump;
-    const r = fan.size;
-    // Raised arms at the top of a goal leap: two bright hands above the
-    // head, joined to the shoulders by short strokes.
-    if (celebrating && jump > fan.jumpAmp * 0.5) {
-      ctx.strokeStyle = fan.colour;
-      ctx.lineWidth = 1.6;
+  for (const fan of visual.crowd) drawFan(ctx, visual, fan, celebrating);
+  // Behind-goal stands: dark banks clear of the nets, with rails.
+  for (const x of [6, 1226]) {
+    ctx.fillStyle = '#16233c';
+    ctx.fillRect(x, 150, 48, 412);
+    ctx.fillStyle = '#3a5a8c';
+    ctx.fillRect(x, 150, 48, 3);
+    ctx.fillRect(x, 559, 48, 3);
+  }
+  for (const fan of visual.sideCrowd) drawFan(ctx, visual, fan, celebrating);
+}
+
+// Floodlights: a soft radial glow over each corner of the grass and a
+// small lamp mast at the top corners, so the stadium feels lit for a
+// night match.
+export function drawFloodlights(ctx) {
+  for (const [gx, gy] of [[80, 118], [1200, 118], [80, 592], [1200, 592]]) {
+    const glow = ctx.createRadialGradient(gx, gy, 10, gx, gy, 215);
+    glow.addColorStop(0, 'rgba(255,243,190,0.13)');
+    glow.addColorStop(1, 'rgba(255,243,190,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(gx - 215, gy - 215, 430, 430);
+  }
+  for (const mx of [58, 1222]) {
+    ctx.strokeStyle = '#9fb4c8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(mx, 114);
+    ctx.lineTo(mx, 74);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,246,207,0.3)';
+    ctx.beginPath();
+    ctx.arc(mx, 70, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff6cf';
+    for (const [lx, ly] of [[-7, -3], [0, -5], [7, -3], [0, 2]]) {
       ctx.beginPath();
-      ctx.moveTo(fan.x - r * 0.7, fy + r * 0.8);
-      ctx.lineTo(fan.x - r * 1.25, fy - r * 1.5);
-      ctx.moveTo(fan.x + r * 0.7, fy + r * 0.8);
-      ctx.lineTo(fan.x + r * 1.25, fy - r * 1.5);
-      ctx.stroke();
-      ctx.fillStyle = '#ffe9c9';
-      ctx.beginPath();
-      ctx.arc(fan.x - r * 1.25, fy - r * 1.6, 1.7, 0, Math.PI * 2);
-      ctx.arc(fan.x + r * 1.25, fy - r * 1.6, 1.7, 0, Math.PI * 2);
+      ctx.arc(mx + lx, 70 + ly, 2.6, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = fan.colour;
-    ctx.beginPath();
-    ctx.arc(fan.x, fy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillRect(fan.x - r * 0.95, fy + r * 0.72, r * 1.9, r * 1.05);
   }
 }
 
@@ -288,8 +371,12 @@ function drawPlayerBody(ctx, view, p, world) {
   const pos = toScreen(view, p.x, p.y);
   const r = PLAYER_R * PLAYER_DRAW_SCALE * s;
   const style = p.isKeeper ? KEEPER_STYLE[p.team] : TEAM_STYLE[p.team];
-  // Ground shadow.
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  // Ground shadow: a soft wide pool with a darker core under the boots.
+  ctx.fillStyle = 'rgba(0,0,0,0.14)';
+  ctx.beginPath();
+  ctx.ellipse(pos.x + 2 * s, pos.y + r * 0.76, r * 1.18, r * 0.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.26)';
   ctx.beginPath();
   ctx.ellipse(pos.x + 2 * s, pos.y + r * 0.74, r * 0.94, r * 0.4, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -369,6 +456,19 @@ function drawPlayerBody(ctx, view, p, world) {
   ctx.strokeText(String(p.number), pos.x, pos.y + r * 0.04);
   ctx.fillStyle = '#ffffff';
   ctx.fillText(String(p.number), pos.x, pos.y + r * 0.04);
+  // Yellow card shown by the referee: a small card held over the
+  // player's shoulder for a couple of seconds after a hard foul.
+  if (p.cardTimer > 0) {
+    const cw = 10 * s;
+    const ch = 14 * s;
+    const cx0 = pos.x + r * 0.62;
+    const cy0 = pos.y - r * 1.32;
+    ctx.fillStyle = '#ffd23e';
+    ctx.fillRect(cx0, cy0, cw, ch);
+    ctx.strokeStyle = '#8a6d1f';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(cx0, cy0, cw, ch);
+  }
   // Stamina bar under the active player.
   if (world.human && p.id === world.activeId && world.phase !== 'result') {
     const bw = 38 * s;
@@ -475,12 +575,19 @@ export function drawBall(ctx, view, world) {
   }
   const r = baseR * (1 + ball.z / 90);
   const by = pos.y - lift * 0.62;
+  // A thin white halo and a firmer outline keep the ball readable in
+  // the middle of a tackle duel.
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(pos.x, by, r + 3.2, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.arc(pos.x, by, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#22303f';
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = '#16222e';
+  ctx.lineWidth = 3;
   ctx.stroke();
   ctx.fillStyle = '#22303f';
   const spin = world.frame * 0.06;
@@ -495,7 +602,10 @@ export function drawBall(ctx, view, world) {
   ctx.fill();
 }
 
-// A big centre banner: GOAL!, GOLDEN GOAL, throw-ins and corners.
+// A big centre banner: GOAL! with the scorer's name, GOLDEN GOAL,
+// fouls, penalties, throw-ins and corners. The goal banner sits high
+// over the centre circle so the net, the ball and the scorer stay in
+// view underneath it.
 export function drawBanner(ctx, world) {
   if (!world.banner || world.bannerTimer <= 0) return;
   const isGoal = world.banner === 'GOAL!';
@@ -503,42 +613,66 @@ export function drawBanner(ctx, world) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (isGoal) {
-    ctx.fillStyle = 'rgba(8,14,26,0.55)';
+    ctx.fillStyle = 'rgba(8,14,26,0.62)';
     ctx.beginPath();
-    ctx.roundRect(390, 238, 500, 118, 16);
+    ctx.roundRect(435, 120, 410, 124, 14);
     ctx.fill();
     ctx.strokeStyle = '#ffd23e';
     ctx.lineWidth = 3;
     ctx.stroke();
     ctx.fillStyle = '#ffd23e';
-    ctx.font = '900 84px Arial, sans-serif';
-    ctx.fillText('GOAL!', 640, 288);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 24px Arial, sans-serif';
-    ctx.fillText(`RED ${world.score.red} - ${world.score.blue} BLUE`, 640, 332);
+    ctx.font = '900 62px Arial, sans-serif';
+    ctx.fillText('GOAL!', 640, 160);
+    const scorer = world.players.find((p) => p.id === world.lastScorer);
+    const lastGoal = world.goalLog[world.goalLog.length - 1];
+    if (scorer) {
+      const minuteText = lastGoal ? (lastGoal.minute > 90 ? '90+' : `${lastGoal.minute}'`) : '';
+      const penText = lastGoal && lastGoal.penalty ? ' (pen)' : '';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 23px Arial, sans-serif';
+      ctx.fillText(`${playerName(scorer)} · ${minuteText}${penText}`, 640, 199);
+    }
+    ctx.fillStyle = '#cfe3ff';
+    ctx.font = '900 21px Arial, sans-serif';
+    ctx.fillText(`KALA ${world.score.red} - ${world.score.blue} NUSA`, 640, 226);
   } else {
-    ctx.font = '900 27px Arial, sans-serif';
+    const isPenalty = world.banner === 'PENALTY!';
+    const isFoul = world.banner === 'FOUL';
+    ctx.font = isPenalty ? '900 31px Arial, sans-serif' : '900 27px Arial, sans-serif';
     const w = ctx.measureText(world.banner).width + 44;
     ctx.fillStyle = 'rgba(8,14,26,0.78)';
     ctx.beginPath();
-    ctx.roundRect(640 - w / 2, 126, w, 44, 10);
+    ctx.roundRect(640 - w / 2, 126, w, 46, 10);
     ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = isPenalty ? '#ffd23e' : isFoul ? '#ff9f43' : '#ffffff';
+    ctx.lineWidth = 2.4;
     ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(world.banner, 640, 149);
+    ctx.fillStyle = isPenalty ? '#ffd23e' : '#ffffff';
+    ctx.fillText(world.banner, 640, 150);
   }
   ctx.restore();
 }
 
-// Advertising boards under the near touchline, with the game's own name.
-export function drawBoards(ctx) {
-  ctx.fillStyle = '#12233d';
-  ctx.fillRect(60, 598, 1160, 15);
-  ctx.fillStyle = '#cfe3ff';
-  ctx.font = '700 11px Arial, sans-serif';
+// The near-side stand: a row of supporters over thin advertising
+// boards under the near touchline, completing the four-sided stadium.
+export function drawNearStand(ctx, visual, celebrating) {
+  ctx.fillStyle = '#1d2b45';
+  ctx.fillRect(0, 592, 1280, 20);
+  ctx.fillStyle = '#3a5a8c';
+  ctx.fillRect(0, 592, 1280, 2);
+  for (const fan of visual.bottomCrowd) drawFan(ctx, visual, fan, celebrating);
+  const boards = [
+    [70, 'KALA UNITED'],
+    [500, 'TINY TACTICS FC'],
+    [930, 'NUSA CITY'],
+  ];
+  ctx.font = '900 9px Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('TINY TACTICS FC  •  30-SECOND TACTICAL SOCCER  •  PASS - PRESS - SHOOT  •  TINY TACTICS FC', 640, 606);
+  for (const [bx, label] of boards) {
+    ctx.fillStyle = '#12233d';
+    ctx.fillRect(bx, 602, 280, 10);
+    ctx.fillStyle = '#cfe3ff';
+    ctx.fillText(label, bx + 140, 607.5);
+  }
 }

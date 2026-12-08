@@ -3,10 +3,13 @@
 // Pass, Shoot, Sprint, Tackle, Clear - and this module both chooses and
 // carries out that action: a pass is struck toward a named receiver, a
 // shot rises toward a corner, a tackle is won or missed on stamina and
-// distance. The coach's sliders bend every threshold here, for both teams.
+// distance. A badly missed tackle can be a foul: the referee's seeded
+// roll awards a free kick, a penalty inside the box, and sometimes a
+// yellow card. The coach's sliders bend every threshold here, for both
+// teams.
 
-import { PITCH, GOAL_HALF, BOX_DEPTH, BOX_HALF } from './config.js';
-import { homePosition } from './teams.js';
+import { PITCH, GOAL_HALF, BOX_DEPTH, BOX_HALF, PENALTY_SPOT, TEAM_STYLE } from './config.js';
+import { homePosition, playerName } from './teams.js';
 import { kickBall, predictBall } from './ball.js';
 
 export function dist(a, b) {
@@ -101,7 +104,7 @@ export function doPass(carrier, world, aim) {
   world.ball.lastTouch = carrier.team;
   world.ball.shotBy = null;
   carrier.passTargetId = receiver.id;
-  world.note(`#${carrier.number} PASS to #${receiver.number}`);
+  world.note(`${playerName(carrier)} PASS to ${playerName(receiver)}`);
   return true;
 }
 
@@ -121,8 +124,9 @@ export function doShoot(carrier, world, power, aimY) {
   world.ball.passTo = null;
   world.ball.lastTouch = carrier.team;
   world.ball.shotBy = carrier.id;
+  world.ball.shotCounted = false;
   world.stats.shots[carrier.team] += 1;
-  world.note(`#${carrier.number} SHOOT`);
+  world.note(`${playerName(carrier)} SHOOT`);
   return true;
 }
 
@@ -134,11 +138,20 @@ export function doClear(carrier, world) {
   world.ball.passTo = null;
   world.ball.lastTouch = carrier.team;
   world.ball.shotBy = null;
-  world.note(`#${carrier.number} CLEAR`);
+  world.note(`${playerName(carrier)} CLEAR`);
   return true;
 }
 
-// A tackle is a gamble priced by distance and the tackler's legs.
+// A tackle is a gamble priced by distance and the tackler's legs. A
+// missed tackle can also be a foul: the seeded referee roll below
+// (FOUL_CHANCE of misses, calibrated so a match sees a handful of
+// set pieces without stalling) awards a free kick where the carrier
+// fell, a penalty when the foul is inside the tackler's own box, and a
+// yellow card for a hard foul. Nobody is sent off, so every match
+// still runs to full time.
+const FOUL_CHANCE = 0.22;
+const CARD_CHANCE = 0.3;
+
 export function doTackle(tackler, world) {
   const carrier = playerById(world.players, world.ball.owner);
   if (!carrier || carrier.team === tackler.team) return false;
@@ -151,12 +164,145 @@ export function doTackle(tackler, world) {
     world.ball.lastTouch = tackler.team;
     carrier.cooldown = 1;
     world.stats.tacklesWon[tackler.team] += 1;
-    world.note(`#${tackler.number} TACKLE won the ball`);
+    world.note(`${playerName(tackler)} TACKLE won the ball`);
     return true;
   }
   tackler.cooldown = 2;
-  world.note(`#${tackler.number} TACKLE missed`);
+  if (world.rng.chance(FOUL_CHANCE)) {
+    onFoul(tackler, carrier, world);
+    return false;
+  }
+  world.note(`${playerName(tackler)} TACKLE missed`);
   return false;
+}
+
+// The referee's verdict on a foul tackle. The fouled carrier takes the
+// set piece himself: a free kick from the spot of the foul, or a
+// penalty when the foul happened inside the tackler's penalty box.
+function onFoul(tackler, carrier, world) {
+  const ball = world.ball;
+  world.stats.fouls[tackler.team] += 1;
+  tackler.actionLabel = 'FOUL';
+  tackler.labelTimer = 1.4;
+  const carded = world.rng.chance(CARD_CHANCE);
+  if (carded) {
+    tackler.cards += 1;
+    tackler.cardTimer = 1.8;
+    world.stats.cards[tackler.team] += 1;
+  }
+  const cardText = carded ? ' - YELLOW CARD' : '';
+  const inBox = Math.abs(carrier.x - ownGoalX(tackler.team)) < BOX_DEPTH && Math.abs(carrier.y - PITCH.cy) < BOX_HALF;
+  if (inBox) {
+    awardPenalty(tackler, carrier, world, cardText);
+    return;
+  }
+  // Free kick: dead ball where the carrier fell.
+  ball.x = Math.min(PITCH.right - 14, Math.max(PITCH.left + 14, carrier.x));
+  ball.y = Math.min(PITCH.bottom - 14, Math.max(PITCH.top + 14, carrier.y));
+  ball.z = 0;
+  ball.vx = 0;
+  ball.vy = 0;
+  ball.vz = 0;
+  ball.owner = carrier.id;
+  ball.passTo = null;
+  ball.shotBy = null;
+  ball.penalty = false;
+  ball.penaltyFlight = null;
+  ball.lastTouch = carrier.team;
+  carrier.facing = attackDir(carrier.team) === 1 ? 0 : Math.PI;
+  world.setpiece = { kind: 'freekick', takerId: carrier.id, readyTick: world.tick + 1 };
+  world.restartTimer = 0.9;
+  world.banner = 'FOUL';
+  world.bannerTimer = 1.3;
+  world.note(`FOUL by ${playerName(tackler)}${cardText} - FREE KICK ${TEAM_STYLE[carrier.team].short}`);
+  world.events.push('whistle');
+  if (carrier.team === 'red') world.activeId = carrier.id;
+}
+
+// Penalty: everyone back to formation homes with the ball on the spot,
+// the fouled carrier steps up, the keeper takes his line.
+function awardPenalty(tackler, carrier, world, cardText) {
+  const ball = world.ball;
+  const attacking = carrier.team;
+  const dir = attackDir(attacking);
+  const gx = attackGoalX(attacking);
+  const spotX = gx - dir * PENALTY_SPOT;
+  world.stats.penalties[attacking] += 1;
+  ball.x = spotX;
+  ball.y = PITCH.cy;
+  ball.z = 0;
+  ball.vx = 0;
+  ball.vy = 0;
+  ball.vz = 0;
+  ball.trail.length = 0;
+  for (const p of world.players) {
+    const home = homePosition(p, world.formationFor(p.team), world.tactics, ball);
+    p.x = home.x;
+    p.y = home.y;
+    p.target.x = home.x;
+    p.target.y = home.y;
+    p.vx = 0;
+    p.vy = 0;
+  }
+  const keeper = world.players.find((p) => p.team !== attacking && p.isKeeper);
+  if (keeper) {
+    keeper.x = gx - dir * 10;
+    keeper.y = PITCH.cy;
+    keeper.target.x = keeper.x;
+    keeper.target.y = keeper.y;
+  }
+  carrier.x = spotX - dir * 20;
+  carrier.y = PITCH.cy;
+  carrier.target.x = carrier.x;
+  carrier.target.y = carrier.y;
+  carrier.facing = dir === 1 ? 0 : Math.PI;
+  ball.owner = carrier.id;
+  ball.passTo = null;
+  ball.shotBy = null;
+  ball.penalty = false;
+  ball.penaltyFlight = null;
+  ball.lastTouch = attacking;
+  world.setpiece = { kind: 'penalty', takerId: carrier.id, readyTick: world.tick + 1 };
+  world.restartTimer = 1.1;
+  world.banner = 'PENALTY!';
+  world.bannerTimer = 1.6;
+  world.note(`PENALTY! FOUL by ${playerName(tackler)}${cardText} in the box`);
+  world.events.push('whistle');
+  if (attacking === 'red') world.activeId = carrier.id;
+}
+
+// The penalty kick: one seeded roll bent by the keeper's legs - a fresh
+// keeper reads more kicks, a tired one is beaten more often. The ball
+// then travels for real: a goal crosses the line into the net (and
+// kickoff follows as usual), a save is held by the keeper, a miss runs
+// behind for a goal kick.
+export function doPenaltyShot(taker, world) {
+  const ball = world.ball;
+  const dir = attackDir(taker.team);
+  const gx = attackGoalX(taker.team);
+  const keeper = world.players.find((p) => p.team !== taker.team && p.isKeeper);
+  const goalChance = 0.72 - ((keeper ? keeper.stamina : 50) - 50) * 0.0022;
+  const roll = world.rng.next();
+  const side = world.rng.chance(0.5) ? -1 : 1;
+  ball.penalty = true;
+  ball.shotBy = taker.id;
+  ball.shotCounted = false;
+  ball.passTo = null;
+  ball.lastTouch = taker.team;
+  world.stats.shots[taker.team] += 1;
+  if (roll < goalChance) {
+    ball.penaltyFlight = 'goal';
+    kickBall(ball, gx + dir * 6, PITCH.cy + side * (GOAL_HALF - 16), 790, 95);
+  } else if (roll < goalChance + 0.18) {
+    ball.penaltyFlight = 'save';
+    kickBall(ball, gx, (keeper ? keeper.y : PITCH.cy) + side * 9, 705, 70);
+  } else {
+    ball.penaltyFlight = 'miss';
+    kickBall(ball, gx + dir * 6, PITCH.cy + side * (GOAL_HALF + 27), 775, 110);
+  }
+  world.note(`PENALTY - ${playerName(taker)} steps up`);
+  world.setpiece = null;
+  return true;
 }
 
 // ---- Choosing an action ---------------------------------------------------
@@ -265,6 +411,8 @@ function defendingDecision(p, world) {
   const ranked = [...mates].sort((a, b) => dist(a, carrier) - dist(b, carrier));
   const rank = ranked.indexOf(p);
   const dCarrier = dist(p, carrier);
+  // A set-piece taker is never tackled before he has taken the kick.
+  if (world.setpiece && world.setpiece.takerId === carrier.id) return supportDecision(p, world, rank);
   if (rank < t.pressers && dCarrier < t.pressRange) {
     if (dCarrier <= t.tackleRange + 16 && p.cooldown === 0) return { action: 'Tackle', target: { x: carrier.x, y: carrier.y } };
     const hunt = predictBall(ball, 0.18);
@@ -280,6 +428,17 @@ function defendingDecision(p, world) {
 
 // One decision for one AI player. Returns the action plus where to run.
 export function chooseAction(p, world) {
+  // The set-piece taker waits for the whistle, then takes the kick: a
+  // penalty is always shot, a free kick is shot from shooting range
+  // and otherwise played to a team-mate.
+  const sp = world.setpiece;
+  if (sp && sp.takerId === p.id) {
+    if (world.tick < sp.readyTick) return { action: 'Idle', target: { x: p.x, y: p.y } };
+    if (sp.kind === 'penalty') return { action: 'Shoot' };
+    const dGoal = Math.hypot(attackGoalX(p.team) - p.x, PITCH.cy - p.y);
+    if (!p.isKeeper && dGoal < 460) return { action: 'Shoot' };
+    return { action: 'Pass' };
+  }
   if (p.isKeeper) return keeperDecision(p, world);
   if (world.ball.owner === p.id) return carrierDecision(p, world);
   if (world.ball.owner && playerById(world.players, world.ball.owner)?.team === p.team) {
@@ -316,7 +475,8 @@ export function executeAction(p, decision, world) {
       doPass(p, world, null);
       break;
     case 'Shoot':
-      doShoot(p, world, null, null);
+      if (world.setpiece && world.setpiece.kind === 'penalty' && world.setpiece.takerId === p.id) doPenaltyShot(p, world);
+      else doShoot(p, world, null, null);
       break;
     case 'Clear':
       doClear(p, world);
@@ -326,5 +486,13 @@ export function executeAction(p, decision, world) {
       break;
     default:
       break;
+  }
+  // A taken set piece is spent once the taker kicks the ball.
+  if (
+    world.setpiece &&
+    world.setpiece.takerId === p.id &&
+    (decision.action === 'Pass' || decision.action === 'Shoot' || decision.action === 'Clear')
+  ) {
+    world.setpiece = null;
   }
 }

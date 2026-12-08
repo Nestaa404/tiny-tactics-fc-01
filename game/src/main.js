@@ -3,11 +3,11 @@
 // replays, sound triggers, and the screenshot staging hook. The match
 // itself lives in world.js; this file only drives and displays it.
 
-import { STEP, VIEW_W, VIEW_H, FORMATION_PRESETS, DIFFICULTIES } from './config.js';
+import { STEP, VIEW_W, VIEW_H, FORMATION_PRESETS, DIFFICULTIES, MODE_ORDER } from './config.js';
 import { createMatch, stepMatch, clockText, possessionPercent } from './world.js';
 import {
   createVisualState, spawnConfetti, stepConfetti, drawConfetti, drawCrowd,
-  drawPitch, drawGoals, drawPlayers, drawBall, drawBanner, drawBoards,
+  drawPitch, drawFloodlights, drawGoals, drawPlayers, drawBall, drawBanner, drawNearStand,
   fullView, miniView,
 } from './render.js';
 import { drawScoreboard, drawTicker, drawPlayButtons, playButtons, drawTacticsPanel, drawMatchPlan, tacticsLayout, drawResult, resultButtons } from './hud.js';
@@ -123,7 +123,7 @@ function cycleNext() {
 function updateStatus(force) {
   const w = screen === 'replay' ? replayWorld : world || previewWorld;
   if (!w) return;
-  const text = `RED ${w.score.red}, BLUE ${w.score.blue}, clock ${clockText(w)}, ${screen}`;
+  const text = `KALA ${w.score.red}, NUSA ${w.score.blue}, clock ${clockText(w)}, ${screen}`;
   if (force || text !== statusCache) {
     statusCache = text;
     statusEl.textContent = text;
@@ -234,9 +234,7 @@ const input = createInput(canvas, {
   onKey(key) {
     if (shotName) return;
     if (screen === 'tactics') {
-      if (key === '1') ui.mode = '1v1';
-      else if (key === '2') ui.mode = '3v3';
-      else if (key === '3') ui.mode = '5v5';
+      if (['1', '2', '3', '4'].includes(key)) ui.mode = MODE_ORDER[Number(key) - 1];
       else if (key === 'd') {
         const i = DIFFICULTIES.indexOf(ui.difficulty);
         ui.difficulty = DIFFICULTIES[(i + 1) % DIFFICULTIES.length];
@@ -277,10 +275,11 @@ function drawScene(w, mini) {
   const view = mini ? miniView(372, 84, 888) : fullView();
   if (!mini) drawCrowd(ctx, visual, !!w.celebration);
   drawPitch(ctx, view);
+  if (!mini) drawFloodlights(ctx);
   drawGoals(ctx, view);
   drawPlayers(ctx, view, w);
   drawBall(ctx, view, w);
-  if (!mini) drawBoards(ctx);
+  if (!mini) drawNearStand(ctx, visual, !!w.celebration);
 }
 
 function render() {
@@ -302,8 +301,8 @@ function render() {
     drawTicker(ctx, w);
     drawPlayButtons(ctx, w, ui);
   }
-  drawBanner(ctx, w);
   drawConfetti(ctx, visual);
+  drawBanner(ctx, w);
   if (w.paused && screen === 'play') {
     ctx.fillStyle = 'rgba(8,14,26,0.6)';
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);

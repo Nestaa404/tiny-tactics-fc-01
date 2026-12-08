@@ -7,7 +7,10 @@
 
 import { PITCH, MODES } from './config.js';
 
-// Shirt numbers and home fractions per mode, goalkeeper first.
+// Shirt numbers, player names and home fractions per mode, goalkeeper
+// first. Names are display-only identity: the same shirt number carries
+// the same name in every mode, so Raka #9 leads the Kala line in a 1v1
+// duel and in a full 7v7 alike.
 const SQUADS = {
   '1v1': [
     { number: 1, role: 'GK', fx: 0.035, fy: 0.5 },
@@ -25,7 +28,28 @@ const SQUADS = {
     { number: 10, role: 'MF', fx: 0.41, fy: 0.73 },
     { number: 9, role: 'FW', fx: 0.61, fy: 0.5 },
   ],
+  // 7v7: keeper, two defenders, two midfielders, two forwards.
+  '7v7': [
+    { number: 1, role: 'GK', fx: 0.035, fy: 0.5 },
+    { number: 4, role: 'DF', fx: 0.2, fy: 0.32 },
+    { number: 5, role: 'DF', fx: 0.2, fy: 0.68 },
+    { number: 8, role: 'MF', fx: 0.42, fy: 0.3 },
+    { number: 10, role: 'MF', fx: 0.42, fy: 0.7 },
+    { number: 9, role: 'FW', fx: 0.62, fy: 0.38 },
+    { number: 11, role: 'FW', fx: 0.62, fy: 0.62 },
+  ],
 };
+
+// Squad lists by shirt number: Kala United (red) and Nusa City (blue).
+const PLAYER_NAMES = {
+  red: { 1: 'Gilang', 4: 'Arif', 5: 'Eko', 8: 'Dimas', 10: 'Bimo', 9: 'Raka', 11: 'Fajar' },
+  blue: { 1: 'Rian', 4: 'Dedi', 5: 'Agus', 8: 'Yuda', 10: 'Irfan', 9: 'Bayu', 11: 'Hadi' },
+};
+
+// How a player is named on the ticker, banners and the result sheet.
+export function playerName(player) {
+  return `${player.name} #${player.number}`;
+}
 
 // How far each formation style pushes the outfield block up the pitch.
 const FORMATION_SHIFT = { Balanced: 0, Attacking: 0.09, Defensive: -0.09 };
@@ -45,6 +69,7 @@ export function buildTeam(team, mode) {
     id: `${team}-${slot.number}`,
     team,
     number: slot.number,
+    name: PLAYER_NAMES[team][slot.number] || `#${slot.number}`,
     role: slot.role,
     isKeeper: slot.role === 'GK',
     slot: i,
@@ -56,6 +81,8 @@ export function buildTeam(team, mode) {
     vy: 0,
     facing: team === 'red' ? 0 : Math.PI,
     stamina: 100,
+    cards: 0, // yellow cards collected this match (never sent off)
+    cardTimer: 0, // seconds the yellow-card icon stays over his head
     action: 'Idle',
     actionLabel: '',
     labelTimer: 0,
@@ -99,6 +126,7 @@ export function resetKickoff(players, ball, formation, tactics, receivingTeam) {
     p.action = 'Idle';
     p.actionLabel = '';
     p.labelTimer = 0;
+    p.cardTimer = 0;
     p.cooldown = 0;
     p.passTargetId = null;
     p.facing = p.team === 'red' ? 0 : Math.PI;

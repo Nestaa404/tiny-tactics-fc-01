@@ -31,7 +31,8 @@ export const PENALTY_SPOT = 104;
 export const CENTRE_CIRCLE_R = 78;
 export const CORNER_ARC_R = 14;
 
-// Match structure: 60 decision ticks of half a second = a 30 second match.
+// Match structure: 60 decision ticks of half a second = a 30 second match,
+// displayed as a 90-minute match (display minute = floor(tick * 1.5)).
 export const TICK_SECONDS = 0.5;
 export const MATCH_TICKS = 60;
 export const GOLDEN_TICKS = 10;
@@ -46,8 +47,9 @@ export const MODES = {
   '1v1': { outfield: 1, label: '1v1' },
   '3v3': { outfield: 2, label: '3v3' },
   '5v5': { outfield: 4, label: '5v5' },
+  '7v7': { outfield: 6, label: '7v7' },
 };
-export const MODE_ORDER = ['1v1', '3v3', '5v5'];
+export const MODE_ORDER = ['1v1', '3v3', '5v5', '7v7'];
 
 export const FORMATIONS = ['Balanced', 'Attacking', 'Defensive'];
 
@@ -71,10 +73,12 @@ export const DIFFICULTY_KNOBS = {
   Legend: { speed: 1.08, press: 1.18, tackle: 1.12 },
 };
 
-// Kit colours: red attacks right, blue attacks left. High contrast on grass.
+// The two clubs. Internal ids stay 'red' and 'blue' (red attacks right,
+// blue attacks left) so physics and formations are untouched; only the
+// display identity is Kala United in red and Nusa City in blue.
 export const TEAM_STYLE = {
-  red: { name: 'RED', shirt: '#e33b3b', shirtDark: '#a81f1f', shorts: '#ffffff', skin: '#f2c79b', label: '#ff5a4e' },
-  blue: { name: 'BLUE', shirt: '#2f6fe4', shirtDark: '#1c47a0', shorts: '#10254d', skin: '#c98d5f', label: '#6ea8ff' },
+  red: { name: 'KALA UNITED', short: 'KALA', shirt: '#e33b3b', shirtDark: '#a81f1f', shorts: '#ffffff', skin: '#f2c79b', label: '#ff5a4e' },
+  blue: { name: 'NUSA CITY', short: 'NUSA', shirt: '#2f6fe4', shirtDark: '#1c47a0', shorts: '#10254d', skin: '#c98d5f', label: '#6ea8ff' },
 };
 export const KEEPER_STYLE = {
   red: { shirt: '#ffd23e', shirtDark: '#c79a12', shorts: '#222222' },
